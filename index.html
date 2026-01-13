@@ -1,0 +1,841 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>極限生存挑戰 (3D)</title>
+    <!-- 載入 Three.js for 3D rendering -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- 載入 Tailwind CSS CDN for 2D UI styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* 基礎樣式 */
+        body {
+            margin: 0;
+            overflow: hidden; 
+            font-family: 'Inter', sans-serif;
+            background-color: #1a1a1a;
+        }
+
+        /* 3D 渲染 Canvas 樣式 */
+        #gameCanvas {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 0; 
+        }
+
+        /* 2D UI 疊加層 */
+        .ui-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none; 
+            z-index: 1;
+            display: flex;
+            flex-direction: column;
+            padding: 20px;
+        }
+
+        /* 訊息/提示區塊 */
+        #message-box {
+            pointer-events: all; 
+        }
+
+        /* 底部 UI 容器 */
+        .bottom-ui-container {
+            pointer-events: all; 
+            max-width: 800px;
+            width: 100%;
+            margin: 0 auto;
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+        }
+
+        /* 血量條和口渴條樣式 */
+        .stat-bar {
+            height: 20px;
+            background-color: #333;
+            border-radius: 4px;
+            overflow: hidden;
+            box-shadow: inset 0 0 5px rgba(0, 0, 0, 0.5);
+        }
+        .stat-fill {
+            height: 100%;
+            transition: width 0.3s;
+        }
+
+        /* 實體303 閃爍動畫 */
+        @keyframes flicker {
+            0% { opacity: 1; }
+            50% { opacity: 0.3; } 
+            100% { opacity: 1; }
+        }
+
+        /* 自定義 UI 樣式 */
+        .inventory-item {
+            padding: 8px 12px;
+            background: #4a4a4a;
+            border-radius: 8px;
+            font-size: 1.1rem;
+            border: 1px solid #666;
+        }
+
+        .craft-button {
+            transition: background-color 0.2s, transform 0.1s;
+        }
+        .craft-button:active {
+            transform: scale(0.98);
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Three.js 渲染目標 -->
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- 2D UI 疊加層 -->
+    <div class="ui-overlay">
+        
+        <!-- 頂部訊息/提示區塊 -->
+        <div id="message-box" class="h-10 text-center p-2 rounded-lg text-lg transition duration-300 bg-gray-700 text-gray-300 mx-auto w-full max-w-lg shadow-2xl">
+            極限模式已啟動！請按 W/A/S/D 移動！
+        </div>
+
+        <!-- 狀態欄 (HP & 口渴) -->
+        <div class="mx-auto w-full max-w-lg mt-4 flex flex-col gap-2 pointer-events-all">
+            <!-- HP 條 -->
+            <div class="flex items-center gap-2">
+                <span class="text-xl">❤️</span>
+                <div class="stat-bar flex-grow">
+                    <div id="hp-bar" class="stat-fill bg-red-600" style="width: 100%;"></div>
+                </div>
+                <span id="hp-text" class="text-sm font-bold text-white w-10 text-right">100</span>
+            </div>
+            
+            <!-- 口渴條 -->
+            <div class="flex items-center gap-2">
+                <span class="text-xl">💧</span>
+                <div class="stat-bar flex-grow">
+                    <div id="hydration-bar" class="stat-fill bg-blue-500" style="width: 100%;"></div>
+                </div>
+                <span id="hydration-text" class="text-sm font-bold text-white w-10 text-right">100</span>
+            </div>
+        </div>
+
+
+        <!-- 底部 UI 介面 -->
+        <div class="bottom-ui-container">
+            <div class="flex flex-col md:flex-row justify-between gap-4">
+                
+                <!-- 背包/資源 -->
+                <div class="bg-gray-800 p-4 rounded-xl shadow-lg w-full md:w-1/2 bg-opacity-90">
+                    <h2 class="text-xl font-semibold mb-3 border-b border-gray-600 pb-2 text-green-400">背包 (Inventory)</h2>
+                    <div id="inventory-display" class="grid grid-cols-2 gap-3">
+                        <!-- 資源將由 JavaScript 顯示 -->
+                    </div>
+                </div>
+
+                <!-- 合成區 -->
+                <div class="bg-gray-800 p-4 rounded-xl shadow-lg w-full md:w-1/2 bg-opacity-90">
+                    <h2 class="text-xl font-semibold mb-3 border-b border-gray-600 pb-2 text-blue-400">合成 (Crafting)</h2>
+                    <div id="crafting-area" class="flex flex-col gap-2">
+                        <!-- 合成按鈕 -->
+                        <button id="craft-pickaxe" class="craft-button bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-lg shadow-md transition">
+                            合成石鎬 (Stone Pickaxe)
+                            <span class="text-sm block">(需要: 5 木頭, 3 石頭)</span>
+                        </button>
+                        <!-- 喝水按鈕 (極限模式新功能) -->
+                        <button id="drink-water" class="craft-button bg-teal-600 hover:bg-teal-700 text-white font-bold py-2 px-4 rounded-lg shadow-md transition">
+                            喝水 (💧 補滿口渴值)
+                            <span class="text-sm block">(必須站在水域旁)</span>
+                        </button>
+                        <!-- 工具顯示 -->
+                        <p class="mt-2 text-lg">目前工具: <span id="current-tool" class="font-bold text-yellow-300">徒手</span></p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        // Three.js 變數
+        let scene, camera, renderer;
+        let ambientLight, directionalLight;
+        const BLOCK_SIZE = 1; 
+        const WORLD_SIZE = 15; 
+        const PLAYER_HEIGHT = 1.6; 
+        const PLAYER_SPEED = 0.15; 
+        const MAX_HP = 100;
+        const MAX_HYDRATION = 100;
+
+        // 遊戲核心邏輯
+        const TILE_MAP = {
+            'G': { name: '草地', color: 0x558B2F, resource: null, icon: '🌿' },
+            'T': { name: '樹木', color: 0x5D4037, resource: 'wood', icon: '🌲', requiredTool: 'Hand' },
+            'S': { name: '石頭', color: 0x757575, resource: 'stone', icon: '⛰️', requiredTool: 'Stone Pickaxe' },
+            'D': { name: '泥土', color: 0x795548, resource: null, icon: '🟫' },
+            'W': { name: '水域', color: 0x00838F, resource: null, icon: '🌊', transparent: true, opacity: 0.8 },
+            'E': { name: '實體303', color: 0x111111, resource: null, icon: '💀', transparent: true, opacity: 0.5, emissive: 0xFF4444 }, 
+        };
+
+        const CRAFTING_RECIPES = {
+            'Stone Pickaxe': {
+                requirements: { wood: 5, stone: 3 },
+                toolName: '石鎬 (Stone Pickaxe)',
+                toolIcon: '⛏️'
+            }
+        };
+
+        let player = {
+            x: Math.floor(WORLD_SIZE / 2),
+            z: Math.floor(WORLD_SIZE / 2), 
+            inventory: { wood: 5, stone: 3 }, 
+            currentTool: 'Hand',
+            hp: MAX_HP, // 新增 HP
+            hydration: MAX_HYDRATION, // 新增 口渴值
+            isDead: false,
+        };
+
+        let world = []; 
+        let blockMeshes = new Map(); 
+
+        // 玩家控制狀態
+        let controls = {
+            moveForward: false,
+            moveBackward: false,
+            moveLeft: false,
+            moveRight: false,
+        };
+        
+        // DOM 元素
+        const canvas = document.getElementById('gameCanvas');
+        const inventoryDisplay = document.getElementById('inventory-display');
+        const currentToolDisplay = document.getElementById('current-tool');
+        const messageBox = document.getElementById('message-box');
+        const craftPickaxeButton = document.getElementById('craft-pickaxe');
+        const drinkWaterButton = document.getElementById('drink-water'); // 新增喝水按鈕
+        const hpBar = document.getElementById('hp-bar');
+        const hpText = document.getElementById('hp-text');
+        const hydrationBar = document.getElementById('hydration-bar');
+        const hydrationText = document.getElementById('hydration-text');
+
+        // --- 遊戲功能區塊 ---
+
+        /**
+         * 顯示遊戲訊息
+         * @param {string} msg 
+         * @param {string} type 'success', 'error', 'info', 'danger'
+         */
+        function showMessage(msg, type = 'info') {
+            if (player.isDead && type !== 'danger') return;
+
+            messageBox.textContent = msg;
+            let bgColor = 'bg-gray-700 text-gray-300';
+            if (type === 'success') bgColor = 'bg-green-600 text-white';
+            if (type === 'error') bgColor = 'bg-red-600 text-white';
+            if (type === 'danger') bgColor = 'bg-red-900 text-yellow-300';
+
+            messageBox.className = `h-10 text-center p-2 rounded-lg text-lg transition duration-300 ${bgColor} mx-auto w-full max-w-lg shadow-2xl`;
+            
+            if (type !== 'danger') {
+                setTimeout(() => {
+                    messageBox.className = 'h-10 text-center p-2 rounded-lg text-lg transition duration-300 bg-gray-700 text-gray-300 mx-auto w-full max-w-lg shadow-2xl';
+                    messageBox.textContent = '極限模式已啟動！請按 W/A/S/D 移動！';
+                }, 2000);
+            }
+        }
+        
+        /**
+         * 更新血量和口渴值的 UI
+         */
+        function updateStatsUI() {
+            hpBar.style.width = `${player.hp}%`;
+            hpText.textContent = Math.ceil(player.hp);
+            
+            // 根據口渴值改變顏色，增加急迫感
+            let hydrationColor = 'bg-blue-500';
+            if (player.hydration < 30) {
+                hydrationColor = 'bg-yellow-500';
+            }
+            if (player.hydration < 10) {
+                hydrationColor = 'bg-red-700';
+            }
+
+            hydrationBar.style.width = `${player.hydration}%`;
+            hydrationBar.className = `stat-fill ${hydrationColor}`;
+            hydrationText.textContent = Math.ceil(player.hydration);
+        }
+
+        /**
+         * 處理玩家傷害
+         * @param {number} amount 
+         * @param {string} reason 
+         */
+        function takeDamage(amount, reason) {
+            if (player.isDead) return;
+            player.hp = Math.max(0, player.hp - amount);
+            showMessage(`受到傷害 -${amount}！原因: ${reason}`, 'error');
+            updateStatsUI();
+
+            if (player.hp <= 0) {
+                player.isDead = true;
+                showMessage(`💀 極限挑戰失敗 💀`, 'danger');
+                // 停止所有控制和遊戲循環
+                controls = {}; 
+                document.removeEventListener('keydown', onKeyDown);
+            }
+        }
+        
+        /**
+         * 處理玩家喝水
+         */
+        function handleDrink() {
+            if (player.isDead) return;
+            const playerGridX = Math.round(player.x);
+            const playerGridZ = Math.round(player.z);
+
+            // 檢查玩家周圍是否有水域方塊
+            let nearWater = false;
+            for (let dx = -1; dx <= 1; dx++) {
+                for (let dz = -1; dz <= 1; dz++) {
+                    const checkX = playerGridX + dx;
+                    const checkZ = playerGridZ + dz;
+                    if (checkX >= 0 && checkX < WORLD_SIZE && checkZ >= 0 && checkZ < WORLD_SIZE) {
+                        if (world[checkZ][checkX] === 'W') {
+                            nearWater = true;
+                            break;
+                        }
+                    }
+                }
+                if (nearWater) break;
+            }
+
+            if (nearWater) {
+                player.hydration = MAX_HYDRATION; // 補滿
+                showMessage('💧 口渴值補滿！請繼續探索！', 'success');
+                updateStatsUI();
+            } else {
+                showMessage('您必須靠近水域 (🌊 方塊) 才能喝水！', 'error');
+            }
+        }
+
+        /** * 創建隨機世界 (2D 表面，3D 渲染) */
+        function createWorld() {
+            for (let z = 0; z < WORLD_SIZE; z++) {
+                world[z] = [];
+                for (let x = 0; x < WORLD_SIZE; x++) {
+                    const r = Math.random();
+                    let tileType;
+                    if (r < 0.03) { // 資源更稀有
+                        tileType = 'T'; // 樹木 (3%)
+                    } else if (r < 0.06) {
+                        tileType = 'S'; // 石頭 (3%)
+                    } else if (r < 0.15) {
+                         tileType = 'W'; // 水域 (9%)
+                    } else if (r < 0.3) {
+                        tileType = 'D'; // 泥土 (15%)
+                    } else {
+                        tileType = 'G'; // 草地 (70%)
+                    }
+                    world[z][x] = tileType;
+                }
+            }
+            world[player.z][player.x] = 'G';
+        }
+
+        /** * 創建 Three.js 基礎場景 */
+        function initScene() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x3a5f98); 
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(player.x * BLOCK_SIZE, PLAYER_HEIGHT, player.z * BLOCK_SIZE);
+
+            renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+
+            ambientLight = new THREE.AmbientLight(0xaaaaaa, 0.5); 
+            scene.add(ambientLight);
+
+            directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            directionalLight.position.set(50, 100, 50);
+            scene.add(directionalLight);
+            
+            window.addEventListener('resize', onWindowResize, false);
+        }
+
+        /** * 處理視窗大小調整 */
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        /** * 根據世界陣列繪製 3D 方塊 */
+        function drawWorld3D() {
+            blockMeshes.forEach(mesh => scene.remove(mesh));
+            blockMeshes.clear();
+
+            const geometry = new THREE.BoxGeometry(BLOCK_SIZE, BLOCK_SIZE, BLOCK_SIZE);
+            const groundY = 0; 
+
+            for (let z = 0; z < WORLD_SIZE; z++) {
+                for (let x = 0; x < WORLD_SIZE; x++) {
+                    const tileType = world[z][x];
+                    const tileInfo = TILE_MAP[tileType];
+                    
+                    let material;
+                    if (tileType === 'E') {
+                        material = new THREE.MeshPhongMaterial({
+                            color: tileInfo.color,
+                            emissive: tileInfo.emissive, 
+                            transparent: tileInfo.transparent,
+                            opacity: 0.8,
+                            shininess: 100
+                        });
+                        material.isEntity303 = true;
+                    } else {
+                        material = new THREE.MeshPhongMaterial({
+                            color: tileInfo.color,
+                            shininess: 5 
+                        });
+                    }
+
+                    const blockMesh = new THREE.Mesh(geometry, material);
+                    blockMesh.position.set(x * BLOCK_SIZE, groundY, z * BLOCK_SIZE);
+                    blockMesh.userData = { x: x, z: z, type: tileType, resource: tileInfo.resource };
+
+                    scene.add(blockMesh);
+                    blockMeshes.set(`${x},${z}`, blockMesh);
+                }
+            }
+        }
+        
+        /** * 處理實體303方塊的動畫 */
+        function animateEntity303(time) {
+            const opacityChange = 0.5 * Math.sin(time * 0.005) + 0.5; 
+            
+            blockMeshes.forEach(mesh => {
+                if (mesh.material.isEntity303) {
+                    mesh.material.opacity = 0.5 + opacityChange * 0.2; 
+                    mesh.position.y = 0 + Math.sin(time * 0.003) * 0.1; 
+                }
+            });
+        }
+
+        // --- 核心遊戲邏輯 ---
+
+        /**
+         * 檢查給定座標 (x, z) 是否可行走
+         * @param {number} x 
+         * @param {number} z 
+         * @returns {boolean}
+         */
+        function isWalkable(x, z) {
+            if (x < 0 || x >= WORLD_SIZE || z < 0 || z >= WORLD_SIZE) {
+                return false;
+            }
+            const tileType = world[z][x];
+            return tileType !== 'W' && tileType !== 'T' && tileType !== 'S'; 
+        }
+        
+        /**
+         * 處理玩家與實體303的遭遇 (碰撞)
+         * @param {number} eX 實體303的 X 座標
+         * @param {number} eZ 實體303的 Z 座標
+         */
+        function handleEntity303Encounter(eX, eZ) {
+            takeDamage(10, '實體303衝撞'); // 極限模式：撞到直接掉血
+            let lostWood = 0;
+            if (player.inventory.wood > 0) {
+                lostWood = 1;
+                player.inventory.wood--;
+            }
+            
+            showMessage(`您遭遇了實體303 💀！受到傷害並失去了 ${lostWood} 個木頭！`, 'error');
+            updateInventory();
+            
+            world[eZ][eX] = 'G'; 
+            const meshKey = `${eX},${eZ}`;
+            if (blockMeshes.has(meshKey)) {
+                scene.remove(blockMeshes.get(meshKey));
+                blockMeshes.delete(meshKey);
+            }
+        }
+
+        /**
+         * 嘗試在隨機位置生成實體303
+         */
+        function spawnEntity303() {
+            // 極限模式：生成機率從 15% 提高到 30%
+            if (Math.random() < 0.7) return; 
+
+            let spawnX, spawnZ;
+            let attempts = 0;
+            const MIN_DIST = 5; 
+            
+            while (attempts < 50) {
+                spawnZ = Math.floor(Math.random() * WORLD_SIZE);
+                spawnX = Math.floor(Math.random() * WORLD_SIZE);
+                
+                const dist = Math.sqrt(
+                    Math.pow(spawnX - player.x, 2) + 
+                    Math.pow(spawnZ - player.z, 2)
+                );
+
+                if (world[spawnZ][spawnX] === 'G' && dist >= MIN_DIST) {
+                    world[spawnZ][spawnX] = 'E'; 
+                    
+                    // 3D 渲染新方塊
+                    const tileInfo = TILE_MAP['E'];
+                    const geometry = new THREE.BoxGeometry(BLOCK_SIZE, BLOCK_SIZE, BLOCK_SIZE);
+                    const material = new THREE.MeshPhongMaterial({
+                        color: tileInfo.color, emissive: tileInfo.emissive, 
+                        transparent: tileInfo.transparent, opacity: tileInfo.opacity, shininess: 100,
+                        isEntity303: true 
+                    });
+
+                    const blockMesh = new THREE.Mesh(geometry, material);
+                    blockMesh.position.set(spawnX * BLOCK_SIZE, 0, spawnZ * BLOCK_SIZE);
+                    blockMesh.userData = { x: spawnX, z: spawnZ, type: 'E', resource: null };
+                    scene.add(blockMesh);
+                    blockMeshes.set(`${spawnX},${spawnZ}`, blockMesh);
+
+                    showMessage('實體303 💀 正在接近...', 'error');
+                    return;
+                }
+                attempts++;
+            }
+        }
+
+        /**
+         * 更新背包顯示 
+         */
+        function updateInventory() {
+            inventoryDisplay.innerHTML = '';
+            for (const resource in player.inventory) {
+                const count = player.inventory[resource];
+                const displayName = resource === 'wood' ? '木頭 🪵' : '石頭 🪨';
+                
+                const itemDiv = document.createElement('div');
+                itemDiv.className = 'inventory-item flex justify-between items-center';
+                itemDiv.innerHTML = `
+                    <span class="text-gray-300">${displayName}:</span>
+                    <span class="font-mono text-xl text-yellow-300">${count}</span>
+                `;
+                inventoryDisplay.appendChild(itemDiv);
+            }
+            currentToolDisplay.textContent = player.currentTool === 'Hand' ? '徒手 ✊' : CRAFTING_RECIPES[player.currentTool].toolIcon + ' ' + CRAFTING_RECIPES[player.currentTool].toolName;
+        }
+
+        /**
+         * 嘗試合成物品
+         */
+        function craftItem(itemKey) {
+            if (player.isDead) return;
+            const recipe = CRAFTING_RECIPES[itemKey];
+            if (!recipe) return;
+
+            const req = recipe.requirements;
+            let canCraft = true;
+            let missingResources = [];
+
+            for (const resource in req) {
+                if (player.inventory[resource] < req[resource]) {
+                    canCraft = false;
+                    missingResources.push(`${resource === 'wood' ? '木頭' : '石頭'} x${req[resource]}`);
+                }
+            }
+
+            if (canCraft) {
+                for (const resource in req) {
+                    player.inventory[resource] -= req[resource];
+                }
+                
+                player.currentTool = itemKey;
+                
+                showMessage(`成功合成 ${recipe.toolName}!`, 'success');
+                updateInventory();
+            } else {
+                showMessage(`資源不足！缺少: ${missingResources.join(', ')}`, 'error');
+            }
+        }
+
+        /**
+         * 處理玩家移動
+         */
+        function handleMovement() {
+            if (player.isDead) return;
+
+            const prevX = player.x;
+            const prevZ = player.z;
+
+            const direction = new THREE.Vector3();
+            camera.getWorldDirection(direction);
+            direction.y = 0; 
+            direction.normalize();
+
+            let moved = false;
+            let velocityX = 0;
+            let velocityZ = 0;
+
+            if (controls.moveForward) {
+                velocityX += direction.x;
+                velocityZ += direction.z;
+                moved = true;
+            }
+            if (controls.moveBackward) {
+                velocityX -= direction.x;
+                velocityZ -= direction.z;
+                moved = true;
+            }
+
+            const right = new THREE.Vector3().crossVectors(direction, new THREE.Vector3(0, 1, 0)); 
+            if (controls.moveRight) {
+                velocityX += right.x;
+                velocityZ += right.z;
+                moved = true;
+            }
+            if (controls.moveLeft) {
+                velocityX -= right.x;
+                velocityZ -= right.z;
+                moved = true;
+            }
+
+            if (moved) {
+                // 正規化總移動向量並應用速度
+                const totalVelocity = new THREE.Vector3(velocityX, 0, velocityZ).normalize().multiplyScalar(PLAYER_SPEED);
+                
+                player.x += totalVelocity.x;
+                player.z += totalVelocity.z;
+            }
+            
+            // 碰撞檢測 
+            const newGridX = Math.round(player.x);
+            const newGridZ = Math.round(player.z);
+
+            if (!isWalkable(newGridX, newGridZ)) {
+                const targetType = world[newGridZ][newGridX];
+                
+                if (targetType === 'E') {
+                    handleEntity303Encounter(newGridX, newGridZ);
+                    player.x = prevX;
+                    player.z = prevZ;
+
+                } else if (targetType === 'W') {
+                    showMessage('這是水域 🌊，無法行走！', 'error');
+                    player.x = prevX;
+                    player.z = prevZ;
+                } else if (targetType === 'T' || targetType === 'S') {
+                    showMessage(`那裡有 ${TILE_MAP[targetType].name}，無法通過！`, 'error');
+                    player.x = prevX;
+                    player.z = prevZ;
+                }
+            } else {
+                if (moved && (newGridX !== Math.round(prevX) || newGridZ !== Math.round(prevZ))) {
+                     spawnEntity303();
+                }
+            }
+            
+            camera.position.x = player.x;
+            camera.position.z = player.z;
+        }
+
+        /**
+         * 處理玩家採集 (點擊 3D 方塊)
+         */
+        function onCanvasClick(e) {
+            if (player.isDead) return;
+            
+            const raycaster = new THREE.Raycaster();
+            const mouse = new THREE.Vector2();
+            
+            const rect = canvas.getBoundingClientRect();
+            mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+            mouse.y = - ((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+            raycaster.setFromCamera(mouse, camera);
+            
+            const intersects = raycaster.intersectObjects(Array.from(blockMeshes.values()));
+
+            if (intersects.length > 0) {
+                const targetMesh = intersects[0].object;
+                const { x, z, type, resource } = targetMesh.userData;
+                const tileInfo = TILE_MAP[type];
+                
+                if (!resource) return; 
+
+                const playerGridX = Math.round(player.x);
+                const playerGridZ = Math.round(player.z);
+                
+                if (Math.abs(x - playerGridX) > 1 || Math.abs(z - playerGridZ) > 1) {
+                    showMessage(`您必須靠近 ${tileInfo.name} 才能採集！`, 'error');
+                    return;
+                }
+
+                let canGather = false;
+                if (type === 'T' && player.currentTool === 'Hand') {
+                    canGather = true; 
+                }
+                if (type === 'S' && player.currentTool === 'Stone Pickaxe') {
+                    canGather = true; 
+                } else if (type === 'S' && player.currentTool === 'Hand') {
+                    showMessage(`採集 ${tileInfo.name} 需要 石鎬 ⛏️!`, 'error');
+                    return;
+                }
+
+                if (canGather) {
+                    // 極限模式：採集效率減半 (四捨五入)
+                    player.inventory[resource] += Math.max(1, Math.round(Math.random() * 2)); 
+                    world[z][x] = 'G'; 
+                    showMessage(`成功採集到資源！`, 'success');
+
+                    // 移除舊方塊
+                    scene.remove(targetMesh);
+                    blockMeshes.delete(`${x},${z}`);
+                    
+                    // 放置新的草地方塊替換它
+                    const grassInfo = TILE_MAP['G'];
+                    const geometry = new THREE.BoxGeometry(BLOCK_SIZE, BLOCK_SIZE, BLOCK_SIZE);
+                    const material = new THREE.MeshPhongMaterial({ color: grassInfo.color, shininess: 5 });
+                    const grassMesh = new THREE.Mesh(geometry, material);
+                    grassMesh.position.set(x * BLOCK_SIZE, 0, z * BLOCK_SIZE);
+                    grassMesh.userData = { x: x, z: z, type: 'G', resource: null };
+                    scene.add(grassMesh);
+                    blockMeshes.set(`${x},${z}`, grassMesh);
+
+                    updateInventory();
+                }
+            }
+        }
+        
+        /**
+         * 遊戲循環：處理時間相關的生存機制 (每秒執行一次)
+         */
+        function gameTick() {
+            if (player.isDead) return;
+
+            // 1. 口渴值被動下降 (極限模式：下降速度加快)
+            player.hydration = Math.max(0, player.hydration - 5); 
+
+            // 2. 處理口渴傷害
+            if (player.hydration === 0) {
+                takeDamage(5, '極度口渴');
+            }
+            
+            // 3. 處理滿口渴值時的輕微恢復
+            if (player.hydration > 90 && player.hp < MAX_HP) {
+                player.hp = Math.min(MAX_HP, player.hp + 2);
+            }
+
+            updateStatsUI();
+        }
+
+        // --- 輸入處理 ---
+        function onKeyDown(e) {
+            if (player.isDead) return;
+            switch (e.key.toUpperCase()) {
+                case 'W': controls.moveForward = true; break;
+                case 'S': controls.moveBackward = true; break;
+                case 'A': controls.moveLeft = true; break;
+                case 'D': controls.moveRight = true; break;
+            }
+        }
+
+        function onKeyUp(e) {
+            if (player.isDead) return;
+            switch (e.key.toUpperCase()) {
+                case 'W': controls.moveForward = false; break;
+                case 'S': controls.moveBackward = false; break;
+                case 'A': controls.moveLeft = false; break;
+                case 'D': controls.moveRight = false; break;
+            }
+        }
+        
+        // 刪除 isDragging 變數
+
+        const rotationSpeed = 0.002;
+
+        /**
+         * 處理滑鼠按下事件: 請求指標鎖定
+         */
+        function onMouseDown(e) {
+            if (player.isDead) return;
+            if (e.button === 0) { // 左鍵
+                // 請求鎖定滑鼠指標，進入第一人稱視角模式
+                canvas.requestPointerLock(); 
+            }
+        }
+
+        /**
+         * 處理滑鼠移動 (旋轉視角)
+         */
+        function onMouseMove(e) {
+            // 只有當指標被鎖定在 Canvas 上時才進行旋轉
+            if (document.pointerLockElement !== canvas || player.isDead) return; 
+
+            const deltaX = e.movementX || e.mozMovementX || e.webkitMovementX || 0;
+
+            // 水平旋轉 (繞 Y 軸)
+            camera.rotation.y -= deltaX * rotationSpeed;
+        }
+
+        /**
+         * 渲染循環
+         */
+        function animate(time) {
+            requestAnimationFrame(animate);
+
+            if (!player.isDead) {
+                handleMovement();
+                animateEntity303(time);
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        /**
+         * 遊戲初始化
+         */
+        function initGame() {
+            createWorld();
+            initScene();
+            drawWorld3D(); 
+            updateInventory();
+            updateStatsUI();
+            
+            // 綁定鍵盤事件
+            document.addEventListener('keydown', onKeyDown);
+            document.addEventListener('keyup', onKeyUp);
+            
+            // 綁定滑鼠事件 (不再需要 onMouseUp)
+            canvas.addEventListener('mousedown', onMouseDown);
+            // 移除 onMouseUp，讓指標鎖定保持直到 Esc 鍵被按下
+            canvas.addEventListener('mousemove', onMouseMove);
+            canvas.addEventListener('click', onCanvasClick);
+            
+            // 綁定 UI 事件
+            craftPickaxeButton.addEventListener('click', () => craftItem('Stone Pickaxe'));
+            drinkWaterButton.addEventListener('click', handleDrink);
+
+            // 啟動遊戲時鐘 (每秒更新一次生存狀態)
+            setInterval(gameTick, 1000); 
+
+            // 開始渲染循環
+            animate(0);
+        }
+
+        // 啟動遊戲
+        window.onload = initGame;
+
+    </script>
+</body>
+</html>
